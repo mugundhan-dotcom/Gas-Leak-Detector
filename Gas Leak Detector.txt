@@ -1,0 +1,202 @@
+#define BLYNK_TEMPLATE_ID "TMPL3St5yIxJn"
+#define BLYNK_TEMPLATE_NAME "Gas Detector"
+#define BLYNK_AUTH_TOKEN " _xd0ekDCJS0jc0FyFYZfO212k_zaPYsN"
+
+#include <ESP8266WiFi.h>
+#include <BlynkSimpleEsp8266.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+// WiFi details
+char ssid[] = "Moto Edge 70 Fusion";
+char pass[] = "hirtic yt";
+
+// LCD address
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// Pin connections
+#define MQ5_PIN A0
+#define BUZZER D7
+#define RED_LED D5
+#define BLUE_LED D6
+
+// Example threshold values - calibrate before use
+#define GAS_THRESHOLD 600
+#define SAFE_THRESHOLD 550
+
+// Timing
+const unsigned long WARMUP_TIME = 60000UL;
+const unsigned long READ_INTERVAL = 500UL;
+const unsigned long RECONNECT_INTERVAL = 5000UL;
+
+unsigned long startTime;
+unsigned long lastRead = 0;
+unsigned long lastReconnect = 0;
+
+int gasValue = 0;
+
+bool gasAlert = false;
+bool notificationSent = false;
+bool previousGasAlert = false;
+bool previousWarmup = true;
+
+void showWarmup()
+{
+  digitalWrite(BLUE_LED, LOW);
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(BUZZER, LOW);
+
+  lcd.setCursor(0, 0);
+  lcd.print("SENSOR WARMING  ");
+  lcd.setCursor(0, 1);
+  lcd.print("PLEASE WAIT     ");
+}
+
+void showSafe()
+{
+  digitalWrite(BLUE_LED, HIGH);
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(BUZZER, LOW);
+
+  lcd.setCursor(0, 0);
+  lcd.print("STATUS: SAFE!   ");
+  lcd.setCursor(0, 1);
+  lcd.print("AIR NORMAL      ");
+}
+
+void showGasAlert()
+{
+  digitalWrite(BLUE_LED, LOW);
+  digitalWrite(RED_LED, HIGH);
+  digitalWrite(BUZZER, HIGH);
+
+  lcd.setCursor(0, 0);
+  lcd.print("GAS LEAK");
+  lcd.setCursor(0, 1);
+  lcd.print("DETECTED!!      ");
+}
+
+void sendGasNotification()
+{
+  if (!notificationSent && Blynk.connected())
+  {
+    Blynk.logEvent(
+      "gas_alert",
+      "GAS LEAKAGE DETECTED! Please check immediately."
+    );
+
+    notificationSent = true;
+
+    Serial.println("Blynk notification event sent");
+  }
+}
+
+void setup()
+{
+  Serial.begin(9600);
+
+  pinMode(BUZZER, OUTPUT);
+  pinMode(RED_LED, OUTPUT);
+  pinMode(BLUE_LED, OUTPUT);
+
+  digitalWrite(BUZZER, LOW);
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(BLUE_LED, LOW);
+
+  // LCD initialization
+  Wire.begin(D2, D1);
+
+  lcd.init();
+  lcd.backlight();
+
+  lcd.setCursor(0, 0);
+  lcd.print("GAS DETECTOR");
+  lcd.setCursor(0, 1);
+  lcd.print("STARTING...");
+
+  // WiFi connection
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, pass);
+
+  // Blynk connection configuration
+  Blynk.config(BLYNK_AUTH_TOKEN);
+
+  startTime = millis();
+
+  Serial.println("Gas Detector Started");
+}
+
+void loop()
+{
+  // Maintain WiFi and Blynk connection
+  if (WiFi.status() == WL_CONNECTED)
+  {
+    if (!Blynk.connected() &&
+        millis() - lastReconnect >= RECONNECT_INTERVAL)
+    {
+      lastReconnect = millis();
+      Blynk.connect(1000);
+    }
+
+    Blynk.run();
+  }
+
+  // Read MQ-5 sensor
+  if (millis() - lastRead >= READ_INTERVAL)
+  {
+    lastRead = millis();
+
+    gasValue = analogRead(MQ5_PIN);
+
+    Serial.print("MQ5 Reading: ");
+    Serial.println(gasValue);
+
+    // Warm-up period
+    if (millis() - startTime < WARMUP_TIME)
+    {
+      showWarmup();
+      return;
+    }
+
+    // Gas detection with hysteresis
+    if (gasValue >= GAS_THRESHOLD)
+    {
+      gasAlert = true;
+    }
+    else if (gasValue <= SAFE_THRESHOLD)
+    {
+      gasAlert = false;
+    }
+
+    // Normal condition
+    if (!gasAlert)
+    {
+      showSafe();
+
+      notificationSent = false;
+    }
+
+    // Gas leakage condition
+    else
+    {
+      showGasAlert();
+
+      sendGasNotification();
+    }
+
+    // Print status to Serial Monitor
+    if (gasAlert != previousGasAlert)
+    {
+      if (gasAlert)
+      {
+        Serial.println("GAS LEAK DETECTED!");
+      }
+      else
+      {
+        Serial.println("SYSTEM SAFE!");
+      }
+
+      previousGasAlert = gasAlert;
+    }
+  }
+}
